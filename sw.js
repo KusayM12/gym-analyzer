@@ -1,5 +1,5 @@
-const CACHE = 'aicoach-v1';
-const APP = ['./', 'index.html', 'analysis.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'aicoach-v2';
+const APP = ['./', 'index.html', 'analysis.js?v=2.3', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(APP)).then(() => self.skipWaiting()));
 });
@@ -16,7 +16,7 @@ self.addEventListener('fetch', e => {
     const hit = await cache.match(req);
     if(library && hit) return hit;           // المكتبة والنموذج: من الذاكرة أولاً
     try{
-      const res = await fetch(req);          // ملفات التطبيق: الأحدث أولاً
+      const res = await fetch(req, own ? {cache:'no-cache'} : undefined);          // ملفات التطبيق: الأحدث أولاً
       if(res.ok || res.type === 'opaque') cache.put(req, res.clone()).catch(() => {});
       return res;
     }catch(err){

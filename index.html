@@ -41,7 +41,7 @@
 </head>
 <body>
   <h1><bdi>AI Coach</bdi></h1>
-  <p class="sub">الإصدار 2.2 · الفيديو يُعالج على هاتفك ولا يُرفع لأي خادم</p>
+  <p class="sub">الإصدار 2.3 · الفيديو يُعالج على هاتفك ولا يُرفع لأي خادم</p>
 
   <div class="card">
     <div class="row" style="margin:0"><select id="exercise" aria-label="التمرين"></select></div>
@@ -103,8 +103,13 @@
   </div>
   <small>تتبع تقوّس الظهر تجريبي وقد يخطئ، فراقب ظهرك بنفسك أو مع مدرّب. التقييم مبني على قواعد تدريبية عامة وزوايا تقديرية من كاميرا واحدة، وليس بديلاً عن مدرّب. أوقف التمرين إذا شعرت بألم.</small>
 
+<script>
+  addEventListener('error', e => {
+    if(e.message) document.getElementById('status').textContent = 'خطأ في التشغيل، صوّر هذه الرسالة: ' + e.message;
+  });
+</script>
 <script type="module">
-import { analyze, measure, pickSide, phaseAt, backBulge, EXERCISES, SIDES, MIN_VIS } from './analysis.js';
+import { analyze, measure, pickSide, phaseAt, backBulge, EXERCISES, SIDES, MIN_VIS } from './analysis.js?v=2.3';
 const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';
 const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
