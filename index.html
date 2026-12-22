@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Coach - Lat Pulldown</title>
+<style>
+  :root{--bg:#0b0f14;--card:#141b24;--line:#253041;--text:#e8eef6;--muted:#8b9bb0;--accent:#22d3a6;--warn:#f5b942}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,"Segoe UI",Tahoma,sans-serif;padding:14px;max-width:640px;margin-inline:auto}
+  h1{font-size:1.25rem;margin:4px 0}
+  .sub{color:var(--muted);font-size:.85rem;margin:0 0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+  .btn{display:block;text-align:center;background:var(--accent);color:#04231b;font-weight:700;padding:14px;border-radius:10px;cursor:pointer}
+  input[type=file]{display:none}
+  #status{font-size:.9rem;color:var(--warn);margin-top:10px;min-height:1.2em;line-height:1.6}
+  #stage{position:relative;display:none;direction:ltr;border-radius:10px;overflow:hidden;background:#000}
+  video{display:block;width:100%;height:auto}
+  canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .row{display:flex;gap:8px;margin-top:10px}
+  select{flex:1;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:.9rem}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .m{background:var(--bg);border-radius:10px;padding:10px 4px;text-align:center}
+  .m b{display:block;font-size:1.5rem;color:var(--accent);direction:ltr}
+  .m span{font-size:.75rem;color:var(--muted)}
+  ul{color:var(--muted);font-size:.85rem;line-height:1.8;margin:6px 0;padding-inline-start:18px}
+</style>
+</head>
+<body>
+  <h1><bdi>AI Coach</bdi> — <bdi>Lat Pulldown</bdi></h1>
+  <p class="sub">نسخة تجريبية 0.1 · الفيديو يُعالج على هاتفك ولا يُرفع لأي خادم</p>
+
+  <div class="card">
+    <label class="btn" for="file">اختر فيديو أو صوّر</label>
+    <input type="file" id="file" accept="video/*">
+    <div id="status">جارٍ تحميل نموذج اكتشاف الجسم...</div>
+  </div>
+
+  <div class="card" id="player" style="display:none">
+    <div id="stage">
+      <video id="video" playsinline muted controls preload="auto"></video>
+      <canvas id="canvas"></canvas>
+    </div>
+    <div class="row">
+      <select id="side" aria-label="الجهة">
+        <option value="auto">الجهة: تلقائي</option>
+        <option value="left">الجهة اليسرى</option>
+        <option value="right">الجهة اليمنى</option>
+      </select>
+      <select id="speed" aria-label="السرعة">
+        <option value="1">السرعة: عادية</option>
+        <option value="0.5">نصف السرعة</option>
+        <option value="0.25">ربع السرعة</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <div class="m"><b id="elbow">—</b><span>زاوية الكوع</span></div>
+      <div class="m"><b id="arm">—</b><span>العضد مع الجذع</span></div>
+      <div class="m"><b id="torso">—</b><span>ميلان الجذع</span></div>
+    </div>
+    <ul>
+      <li>الأفضل تصوير من الجانب، والهاتف ثابت، والجذع والذراع ظاهران.</li>
+      <li>تظهر «—» عندما تكون النقاط غير واضحة.</li>
+      <li>عدّ التكرارات وتقييم الأداء لم يُضافا بعد.</li>
+    </ul>
+  </div>
+
+<script type="module">
+const VERSION = '0.10.14';
+const CDN = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}`;
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';
+const MIN_VIS = 0.6;
+const SIDES = {
+  left:  {shoulder:11, elbow:13, wrist:15, hip:23},
+  right: {shoulder:12, elbow:14, wrist:16, hip:24}
+};
+const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+let landmarker = null, lastTime = -1, lastStamp = 0, url = null;
+
+const setStatus = text => $('status').textContent = text;
+
+async function loadModel(){
+  try{
+    const { PoseLandmarker, FilesetResolver } = await import(`${CDN}/vision_bundle.mjs`);
+    const files = await FilesetResolver.forVisionTasks(`${CDN}/wasm`);
+    const make = delegate => PoseLandmarker.createFromOptions(files, {
+      baseOptions:{modelAssetPath:MODEL, delegate}, runningMode:'VIDEO', numPoses:1
+    });
+    try { landmarker = await make('GPU'); }
+    catch(e) { landmarker = await make('CPU'); }
+    setStatus('النموذج جاهز ✅ اختر فيديو.');
+    lastTime = -1;
+  }catch(e){
+    console.error(e);
+    setStatus('تعذّر تحميل النموذج. تأكد من الإنترنت ثم حدّث الصفحة. التفاصيل: ' + e.message);
+  }
+}
+
+// الزاوية عند النقطة b بين الخطين b→a و b→c
+function angle(a, b, c){
+  const v1 = {x:a.x-b.x, y:a.y-b.y}, v2 = {x:c.x-b.x, y:c.y-b.y};
+  const len = Math.hypot(v1.x,v1.y) * Math.hypot(v2.x,v2.y);
+  if(!len) return null;
+  const cos = Math.max(-1, Math.min(1, (v1.x*v2.x + v1.y*v2.y) / len));
+  return Math.acos(cos) * 180 / Math.PI;
+}
+
+const visible = p => p && (p.visibility ?? 0) >= MIN_VIS;
+const show = (id, value) => $(id).textContent = value == null ? '—' : Math.round(value) + '°';
+const clearValues = () => ['elbow','arm','torso'].forEach(id => show(id, null));
+
+function pickSide(lm){
+  const choice = $('side').value;
+  if(choice !== 'auto') return SIDES[choice];
+  const score = s => Object.values(s).reduce((sum,i) => sum + (lm[i].visibility ?? 0), 0);
+  return score(SIDES.left) >= score(SIDES.right) ? SIDES.left : SIDES.right;
+}
+
+function draw(lm){
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0,0,W,H);
+  if(!lm){ clearValues(); return; }
+  // تحويل الإحداثيات إلى بكسل حتى لا تتشوه الزوايا بأبعاد الفيديو
+  const p = lm.map(q => ({x:q.x*W, y:q.y*H, visibility:q.visibility}));
+  const unit = Math.max(2, W/180);
+
+  ctx.strokeStyle = '#22d3a6'; ctx.lineWidth = unit; ctx.lineCap = 'round';
+  for(const [a,b] of BONES){
+    if(visible(p[a]) && visible(p[b])){
+      ctx.beginPath(); ctx.moveTo(p[a].x,p[a].y); ctx.lineTo(p[b].x,p[b].y); ctx.stroke();
+    }
+  }
+  ctx.fillStyle = '#fff';
+  for(const i of new Set(BONES.flat())){
+    if(visible(p[i])){ ctx.beginPath(); ctx.arc(p[i].x,p[i].y,unit*1.2,0,Math.PI*2); ctx.fill(); }
+  }
+
+  const s = pickSide(lm);
+  const sh = p[s.shoulder], el = p[s.elbow], wr = p[s.wrist], hip = p[s.hip];
+  show('elbow', [sh,el,wr].every(visible) ? angle(sh,el,wr) : null);
+  show('arm',   [hip,sh,el].every(visible) ? angle(hip,sh,el) : null);
+  show('torso', [sh,hip].every(visible) ? angle(sh,hip,{x:hip.x, y:hip.y-100}) : null);
+}
+
+function loop(){
+  if(landmarker && video.readyState >= 2 && !video.seeking && video.currentTime !== lastTime){
+    lastTime = video.currentTime;
+    lastStamp = Math.max(lastStamp + 1, Math.round(performance.now()));
+    try{
+      draw(landmarker.detectForVideo(video, lastStamp).landmarks[0]);
+    }catch(e){
+      console.error(e);
+      setStatus('خطأ أثناء التحليل: ' + e.message);
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+$('file').addEventListener('change', event => {
+  const file = event.target.files[0];
+  if(!file) return;
+  if(url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(file);
+  $('player').style.display = 'block';
+  $('stage').style.display = 'block';
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  clearValues();
+  lastTime = -1;
+  video.src = url;
+  video.load();
+});
+
+video.addEventListener('loadedmetadata', () => {
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  video.playbackRate = Number($('speed').value);
+  if(landmarker) setStatus('اضغط تشغيل ▶ على الفيديو.');
+});
+video.addEventListener('seeked', () => lastTime = -1);
+video.addEventListener('error', () => setStatus('المتصفح لم يستطع تشغيل هذا الفيديو. جرّب فيديو آخر بصيغة MP4.'));
+$('speed').addEventListener('change', () => video.playbackRate = Number($('speed').value));
+$('side').addEventListener('change', () => lastTime = -1);
+
+loadModel();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
